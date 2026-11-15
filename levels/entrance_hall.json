@@ -19,8 +19,8 @@
       "shop_cost": 1,
       "shop_item": "ANCIENT APOTHECARY WARES",
       "dialogue": [
-        "Greetings, Froggy! I am Elder Mossmantle. Press [UP] to browse my ancient apothecary wares!",
-        "Ascend the temple steps above to reach the freezing peaks of Frost Ascent! Bathe in hot springs to stave off hypothermia!"
+        "Welcome beneath the six weeping stone frogs! Press [UP] to trade bugs for apothecary wares.",
+        "A thermal fault links this hall: climb north to Aurora Peaks, dive south to the Sunken Trench!"
       ]
     }
   ],

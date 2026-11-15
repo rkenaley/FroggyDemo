@@ -119,6 +119,7 @@ Collecting all **4 Master Key Fragments** from Bosses 1–4 assembles the **Mast
 
 ## Documentation Index
 
+* [`STORY.md`](STORY.md) — Overarching storyline, realm geology lore, and Boss / Relic / Elder Codex.
 * [`ARCHITECTURE_AND_LLM_GUIDE.md`](ARCHITECTURE_AND_LLM_GUIDE.md) — Engine architecture, class map, physics/biome systems, and safe AI-assisted modding guide.
 * [`TOOLS_AND_MODULAR_GUIDE.md`](TOOLS_AND_MODULAR_GUIDE.md) — Complete CLI/GUI manual for `world_data.py`, `level_studio.py`, `sprite_inspector.py`, and `map_tool.py`.
 * [`FROGGY_NEPHEW_EXPLAINER_AND_ROADMAP.md`](FROGGY_NEPHEW_EXPLAINER_AND_ROADMAP.md) — Step-by-step walkthrough of how retro rendering, physics, autotiling, and audio work under the hood.

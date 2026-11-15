@@ -17,9 +17,10 @@
       "x": 720,
       "y": 272,
       "dialogue": [
-        "Welcome to the Sunken Grotto! Watch out for Underwater Currents ('<' and '>') that sweep your velocity!",
-        "Claim THE MUHLASER Relic ('L') in the Hound Treasury! Hold [R] up to 3s for a mega beam that burrows through Cracked Rocks!",
-        "Blast through the western Cracked Rock barrier ('r') to enter the Abyssal Trench and face DEMON SHARK!"
+        "Once the Temple cellar, now ocean currents (< and >) roar through these flooded stone arches!",
+        "Claim THE MUHLASER ('L') past Dread Hound in Vault 5C \u2014 hold [R] 3s to bore Burrow Rocks ('r')!",
+        "Blast the western Rock Seal to enter the bone-lined Abyssal Trench where magma lights the sea.",
+        "Demon Shark's bolted steel resists stomps in deep water \u2014 stun him with Muhlaser for his Pearl!"
       ]
     }
   ],

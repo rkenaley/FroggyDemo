@@ -1,3 +1,4 @@
+import json
 import math
 import os
 import shutil
@@ -926,6 +927,194 @@ def test_17_v15_froggy_styles_and_main_menu_options(canvas, audio, assets, anims
     print("[PASS] test_17_v15_froggy_styles_and_main_menu_options")
 
 
+def test_18_v16_story_cutscenes_codex_and_elder_lore(canvas, audio, assets, anims, enemy_anims):
+    """
+    VERIFY V16 OVERARCHING STORYTELLING:
+      - All 7 room NPCs synced between WORLD_BLUEPRINTS & levels/*.json, max line <= 120 chars
+      - Strictly 1 shopkeeper worldwide (entrance_hall), level_1 has MOSSBEARD with 'cold-blooded'
+      - StoryCutscene covers 'prologue', 'sanctuary_unsealed', 'sky_epilogue' across all 3 hero styles
+      - LoreCodexMenu renders & navigates all 4 tabs (CHAPTERS, COLOSSI, RELICS, ELDERS) + replays
+      - WorldManager triggers sanctuary/sky epilogues once per Adventure save & SaveManager persists them
+      - Title & Pause screens render cleanly with STORY & LORE CODEX integrated
+    """
+    menu_font = pygame.font.SysFont("monospace", 11, bold=True)
+    title_font = pygame.font.SysFont("impact", 32, bold=True)
+    hud_font = pygame.font.SysFont("monospace", 10, bold=True)
+
+    # 1. Verify all 7 Elder/Merchant NPC dialogues & JSON sync
+    expected_npc_rooms = (
+        "level_1", "entrance_hall", "frost_springs",
+        "sunken_grotto", "volcanic_chasm", "l2_tree_ascent", "l2_sky_summit",
+    )
+    shopkeepers = []
+    for rid in expected_npc_rooms:
+        bp_npcs = wd.WORLD_BLUEPRINTS[rid].get("npcs", [])
+        assert len(bp_npcs) >= 1, f"{rid} missing NPC definition"
+        jpath = os.path.join("levels", f"{rid}.json")
+        with open(jpath, "r", encoding="utf-8") as jf:
+            jdata = json.load(jf)
+        assert jdata.get("npcs") == bp_npcs, f"{rid}.json NPCs out of sync with WORLD_BLUEPRINTS"
+        for npc in bp_npcs:
+            if npc.get("kind") == "shopkeeper":
+                assert len(npc.get("dialogue", [])) >= 2, f"{rid} shopkeeper expected >= 2 dialogue lines"
+                shopkeepers.append((rid, npc["name"]))
+            else:
+                assert len(npc.get("dialogue", [])) >= 3, f"{rid} elder NPC expected >= 3 rich lore lines"
+            for line in npc["dialogue"]:
+                assert len(line) <= 120, f"{rid} NPC line too long ({len(line)} chars): {line}"
+    assert shopkeepers == [("entrance_hall", "ELDER MOSSMANTLE, THE ANCIENT MERCHANT")], f"Unexpected shopkeepers: {shopkeepers}"
+    assert any("cold-blooded" in line.lower() for line in wd.WORLD_BLUEPRINTS["level_1"]["npcs"][0]["dialogue"])
+
+    # Exercise FriendlyNPC speech bubble rendering with page progress indicator
+    r1 = fe.TileMapRoom("level_1", wd.WORLD_BLUEPRINTS["level_1"], assets, enemy_anims)
+    npc1 = r1.npcs[0]
+    npc1.player_near = True
+    npc1.revealed_chars = len(npc1.current_text)
+    npc1.draw_dialogue_bubble(canvas, hud_font, 0, 0)
+
+    # 2. Verify all 3 StoryCutscene arcs across hero styles
+    class _StubController:
+        def __init__(self):
+            self.just_pressed = {}
+
+    stub_ctrl = _StubController()
+    ev_space = [pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_SPACE})]
+    ev_left = [pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_LEFT})]
+    ev_esc = [pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_ESCAPE})]
+
+    for style_meta in fe.FROGGY_STYLES:
+        sid = style_meta["id"]
+        s_anims = assets.build_froggy_animations(sid)
+        for cid, spec in fe.STORY_CUTSCENES.items():
+            cs = fe.StoryCutscene(cid, assets, enemy_anims=enemy_anims, animations=s_anims, hero_style_id=sid)
+            cs.start_music(audio)
+            total_panels = len(spec["panels"])
+            for p_idx in range(total_panels):
+                assert cs.panel_index == p_idx
+                wrapped = []
+                for rl in cs.current_panel["lines"]:
+                    wrapped.extend(fe._wrap_story_text(rl, hud_font, cs.BOX_RECT.width - 28))
+                assert len(wrapped) <= 4, f"{cid} panel {p_idx} clipped ({len(wrapped)} rows): {wrapped}"
+                cs.update()
+                cs.draw(canvas, menu_font, hud_font)
+                # Reveal full text on first SPACE, advance on second SPACE
+                res1 = cs.handle_input(stub_ctrl, ev_space, audio=audio)
+                if res1 == "NONE":
+                    res2 = cs.handle_input(stub_ctrl, ev_space, audio=audio)
+                else:
+                    res2 = res1
+                if p_idx < total_panels - 1:
+                    assert res2 == "NONE", f"{cid} ended early at panel {p_idx}"
+                else:
+                    assert res2 == "DONE", f"{cid} should finish cleanly on last panel"
+            # Verify back & skip behavior
+            cs_skip = fe.StoryCutscene(cid, assets, enemy_anims=enemy_anims, animations=s_anims, hero_style_id=sid)
+            assert cs_skip.handle_input(stub_ctrl, ev_space, audio=audio) == "NONE"
+            assert cs_skip.handle_input(stub_ctrl, ev_space, audio=audio) == "NONE"
+            assert cs_skip.panel_index == 1
+            assert cs_skip.handle_input(stub_ctrl, ev_left, audio=audio) == "NONE"
+            assert cs_skip.panel_index == 0
+            assert cs_skip.handle_input(stub_ctrl, ev_esc, audio=audio) == "SKIP"
+
+    # 3. Verify LoreCodexMenu across all 4 tabs and progression states
+    empty_prog = fe._extract_codex_progress()
+    codex_empty = fe.LoreCodexMenu(assets, enemy_anims=enemy_anims, progress=empty_prog)
+    ev_right = [pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_RIGHT})]
+    ev_down = [pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_DOWN})]
+    ev_enter = [pygame.event.Event(pygame.KEYDOWN, {"key": pygame.K_RETURN})]
+
+    # Prologue (index 0) replays immediately; Act V (index 5) stays locked until reached
+    act_p, cid_p = codex_empty.handle_input(stub_ctrl, ev_enter, audio=audio)
+    assert (act_p, cid_p) == ("REPLAY_CUTSCENE", "prologue")
+    for _ in range(5):
+        codex_empty.handle_input(stub_ctrl, ev_down, audio=audio)
+    act_locked, _ = codex_empty.handle_input(stub_ctrl, ev_enter, audio=audio)
+    assert act_locked == "NONE" and "LOCK" in codex_empty.status_banner.upper()
+
+    # Verify all Codex room references exist in WORLD_BLUEPRINTS & match BossRushManager.STAGES
+    all_bp = set(wd.WORLD_BLUEPRINTS.keys())
+    for ch in fe.CODEX_CHAPTERS:
+        for r_id in ch.get("unlock_rooms", ()):
+            assert r_id in all_bp, f"Unknown room_id {r_id} in CODEX_CHAPTERS[{ch['id']}]"
+        if ch.get("unlock_boss"):
+            assert ch["unlock_boss"] in all_bp
+    for e_meta in fe.CODEX_ELDERS:
+        assert e_meta["room_id"] in all_bp
+    assert {b["room_id"] for b in fe.CODEX_BOSSES} == {r for r, _ in fe.BossRushManager.STAGES}
+
+    # Populated save progression unlocks every chapter, boss, relic, and elder
+    full_save = {
+        "visited_rooms": list(expected_npc_rooms) + ["grapple_cavern", "boss_sanctum", "shark_sanctum", "hound_sanctum", "falo_arena", "toad_colosseum", "victory_chamber"],
+        "defeated_bosses": ["boss_sanctum", "shark_sanctum", "hound_sanctum", "falo_arena", "toad_colosseum"],
+        "master_door_unlocked": True,
+        "level_2_unlocked": True,
+        "sanctuary_epilogue_seen": True,
+        "sky_epilogue_seen": True,
+        "key_fragments": ["mantis", "hound", "toad", "falo"],
+        **{r["id"]: True for r in fe.CODEX_RELICS},
+    }
+    codex_full = fe.LoreCodexMenu(assets, enemy_anims=enemy_anims, progress=fe._extract_codex_progress(save_data=full_save))
+    for tab_idx in range(len(fe.LoreCodexMenu.TABS)):
+        entries = codex_full._current_entries()
+        for _ in range(len(entries)):
+            codex_full.draw(canvas, menu_font, hud_font)
+            codex_full.handle_input(stub_ctrl, ev_down, audio=audio)
+        codex_full.handle_input(stub_ctrl, ev_right, audio=audio)
+    # Tab wraps back to 0 (CHAPTERS), advance to index 6 (Sky Horizon) and replay
+    for _ in range(6):
+        codex_full.handle_input(stub_ctrl, ev_down, audio=audio)
+    act_fin, cid_fin = codex_full.handle_input(stub_ctrl, ev_enter, audio=audio)
+    assert (act_fin, cid_fin) == ("REPLAY_CUTSCENE", "sky_epilogue")
+    assert codex_full.handle_input(stub_ctrl, ev_esc, audio=audio) == ("CLOSE", None)
+
+    # 4. WorldManager epilogue one-shot triggers & SaveManager persistence
+    world = fe.WorldManager(wd.WORLD_BLUEPRINTS, assets, enemy_anims, starting_room_id="level_1", game_mode="ADVENTURE")
+    player = fe.FroggyPlayer(100, 100, anims)
+    camera = fe.SmoothCamera(world.current_room.world_width, world.current_room.world_height)
+    world.level_2_unlocked = True
+    world.master_door_unlocked = True
+    world.warp_directly_to_room("victory_chamber", player, camera, audio)
+    assert world.sanctuary_epilogue_seen is True
+    assert world.pending_cutscene == "sanctuary_unsealed"
+    assert "LEVEL 2 UNLOCKED" in world.current_room.custom_banner_text
+    world.pending_cutscene = None
+    world.warp_directly_to_room("level_1", player, camera, audio)
+    world.warp_directly_to_room("victory_chamber", player, camera, audio)
+    assert world.pending_cutscene is None, "Sanctuary epilogue must not replay automatically"
+
+    world.warp_directly_to_room("l2_sky_summit", player, camera, audio)
+    assert world.sky_epilogue_seen is True
+    assert world.pending_cutscene == "sky_epilogue"
+    world.pending_cutscene = None
+    world.warp_directly_to_room("l2_tree_ascent", player, camera, audio)
+    world.warp_directly_to_room("l2_sky_summit", player, camera, audio)
+    assert world.pending_cutscene is None, "Sky epilogue must not replay automatically"
+
+    assert fe.SaveManager.save_to_disk("l2_sky_summit", player, world.defeated_bosses, world.visited_rooms, world)
+    loaded = fe.SaveManager.load_from_disk()
+    assert loaded.get("sanctuary_epilogue_seen") is True
+    assert loaded.get("sky_epilogue_seen") is True
+    r_world, _ = fe.SaveManager.restore_to_game(loaded, wd.WORLD_BLUEPRINTS, assets, enemy_anims, anims, camera, audio=audio)
+    assert r_world.sanctuary_epilogue_seen is True
+    assert r_world.sky_epilogue_seen is True
+    assert r_world.pending_cutscene is None
+
+    # Non-adventure modes never queue cutscenes
+    rush_world = fe.WorldManager(wd.WORLD_BLUEPRINTS, assets, enemy_anims, starting_room_id="l2_sky_summit", game_mode="BOSS_RUSH")
+    rush_world.warp_directly_to_room("l2_sky_summit", player, camera, audio)
+    assert rush_world.pending_cutscene is None
+
+    # 5. Title & Pause menus render cleanly across expanded indices
+    frog_idle = anims["right"]["idle"][0]
+    for hs in (False, True):
+        for idx in range(8 if hs else 7):
+            fe.draw_title_screen(canvas, title_font, menu_font, idx, idx * 9, frog_idle, assets, has_save=hs, active_style="azure_shinobi")
+    for idx in range(6):
+        fe.draw_pause_screen(canvas, title_font, menu_font, idx, idx * 7, game_mode="ADVENTURE")
+
+    print("[PASS] test_18_v16_story_cutscenes_codex_and_elder_lore")
+
+
 def main():
     temp_save = "test_v12_temp_save.json"
     temp_records = "test_v12_temp_records.json"
@@ -940,7 +1129,7 @@ def main():
     try:
         canvas, audio, assets, anims, enemy_anims = _headlessly_init()
         print("========================================================================")
-        print("RUNNING V12-V15 /GOAL VERIFICATION & PLAYTEST SUITE")
+        print("RUNNING V12-V16 /GOAL VERIFICATION & PLAYTEST SUITE")
         print("========================================================================")
         test_01_falo_84hp_snowflake_shield_cold_beam_and_heat_vents(canvas, audio, assets, anims, enemy_anims)
         test_02_spore_boomerang_blocked_by_solids_and_rocks(assets, anims, enemy_anims)
@@ -961,8 +1150,9 @@ def main():
         test_15_v13_battletoad_flamethrower_thermometer_and_trial(canvas, audio, assets, anims, enemy_anims)
         test_16_v14_boss_overhaul_and_sprites(canvas, audio, assets, anims, enemy_anims)
         test_17_v15_froggy_styles_and_main_menu_options(canvas, audio, assets, anims, enemy_anims)
+        test_18_v16_story_cutscenes_codex_and_elder_lore(canvas, audio, assets, anims, enemy_anims)
         print("\n========================================================================")
-        print("ALL 17 V12-V15 /GOAL VERIFICATION TESTS PASSED 100%!")
+        print("ALL 18 V12-V16 /GOAL VERIFICATION TESTS PASSED 100%!")
         print("========================================================================")
     finally:
         fe.SaveManager.SAVE_FILE = orig_save
