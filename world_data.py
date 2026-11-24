@@ -1115,7 +1115,7 @@ BUILTIN_BLUEPRINTS = {
                 "target_room": 'falo_shrine',
                 "target_door": 'J',
                 "spawn_offset_x": 0,
-                "spawn_offset_y": 24,
+                "spawn_offset_y": -24,
             },
             "2": {
                 "target_room": 'volcanic_depths',

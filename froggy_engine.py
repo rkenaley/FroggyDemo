@@ -96,6 +96,33 @@ def _get_overlay_surface(width, height, rgba):
     return surf
 
 
+_MODAL_HEADER_FONT_CACHE = {}
+
+
+def _get_modal_header_font(size=18):
+    """Returns a cached Impact header font sized to fit compact modal header bars."""
+    font = _MODAL_HEADER_FONT_CACHE.get(size)
+    if font is None:
+        font = pygame.font.SysFont("impact", size, bold=True)
+        _MODAL_HEADER_FONT_CACHE[size] = font
+    return font
+
+
+_ROTATED_SURF_CACHE = {}
+
+
+def _get_rotated_surface(surf, angle):
+    """Returns a cached rotated surface (e.g., horizontal floor/ceiling airlock doors)."""
+    key = (id(surf), angle)
+    cached = _ROTATED_SURF_CACHE.get(key)
+    if cached is None:
+        if len(_ROTATED_SURF_CACHE) > 32:
+            _ROTATED_SURF_CACHE.clear()
+        cached = pygame.transform.rotate(surf, angle)
+        _ROTATED_SURF_CACHE[key] = cached
+    return cached
+
+
 try:
     import numpy as np
     HAS_NUMPY = True
@@ -1959,6 +1986,7 @@ class SporeBoomerang:
         self.max_age = 175 if is_red else 115
         self.radius = 6 if is_red else 5
         self.alive = True
+        self.hit_enemies = set()
 
     def update(self, room, audio=None):
         self.age += 1
@@ -1993,8 +2021,12 @@ class SporeBoomerang:
         hit_box = pygame.Rect(int(self.x - 7), int(self.y - 7), 14, 14)
 
         for enemy in room.enemies:
-            if enemy.alive and enemy.state not in ("YANKED",) and not enemy.is_boss and enemy.rect.colliderect(hit_box):
-                enemy.stun(knockback_dir_x=(1.0 if self.vx >= 0 else -1.0))
+            if enemy.alive and enemy.state not in ("YANKED",) and not enemy.is_boss and id(enemy) not in self.hit_enemies and enemy.rect.colliderect(hit_box):
+                self.hit_enemies.add(id(enemy))
+                if hasattr(enemy, "hit_by_spore_boomerang"):
+                    enemy.hit_by_spore_boomerang(room)
+                else:
+                    enemy.stun(knockback_dir_x=(1.0 if self.vx >= 0 else -1.0))
                 p_col = COLOR_BOOMERANG_RED if self.is_red else COLOR_SPORE_CYAN
                 room.spawn_particle_burst(enemy.center_x, enemy.center_y, p_col, count=10)
                 if audio:
@@ -2099,7 +2131,7 @@ class MuhlaserBeam:
 
             # 3. Damage troop enemies along the beam
             for enemy in room.enemies:
-                if not enemy.alive or enemy.is_boss or id(enemy) in self.damaged_targets:
+                if not enemy.alive or enemy.is_boss or enemy.state == "YANKED" or isinstance(enemy, BossEnergyPearl) or id(enemy) in self.damaged_targets:
                     continue
                 if enemy.rect.colliderect(probe_rect):
                     self.damaged_targets.add(id(enemy))
@@ -2717,7 +2749,7 @@ class SoldierAnt(BaseEnemy):
     Can be stunned with the tongue/boomerang, eaten, or stomped with Stomping Boots.
     """
     def __init__(self, spawn_x, spawn_y, enemy_anims):
-        super().__init__(spawn_x, spawn_y + 2, width=18, height=16)
+        super().__init__(spawn_x, spawn_y, width=18, height=16)
         self.anims = enemy_anims.get("ant", {})
         self.patrol_speed = 0.95
         self.charge_speed = 3.2
@@ -2868,7 +2900,9 @@ class ShadowSpider(BaseEnemy):
 
         if self.state == "STUNNED":
             self.stun_timer -= 1
-            self.silk_length += 0.5
+            next_len = self.silk_length + 0.5
+            if not room.is_point_inside_solid(self.anchor_x, self.anchor_y + next_len + self.height):
+                self.silk_length = next_len
             self.y = self.anchor_y + self.silk_length
             self.rect.y = int(round(self.y))
             if self.stun_timer <= 0:
@@ -2925,7 +2959,7 @@ class ShadowSpider(BaseEnemy):
             sprite = frames[(self.anim_timer // 8) % len(frames)] if frames else None
 
         if sprite:
-            surface.blit(sprite, (sx - 3, sy - 3))
+            draw_sprite_with_flash(surface, sprite, sx - 3, sy - 3, getattr(self, "flash_timer", 0))
         else:
             pygame.draw.circle(surface, (60, 45, 80), (sx + self.width // 2, sy + self.height // 2), 7)
 
@@ -3546,10 +3580,14 @@ class DreadHoundBoss(BaseEnemy):
             cand = max(min_x, min(max_x, cand))
             if all(abs(cand - p) >= 62.0 for p in positions):
                 positions.append(cand)
-        while len(positions) < count:
+        attempts = 0
+        while len(positions) < count and attempts < 60:
+            attempts += 1
             cand = random.uniform(min_x, max_x)
-            if all(abs(cand - p) >= 44.0 for p in positions) or len(positions) >= count:
+            if all(abs(cand - p) >= 44.0 for p in positions):
                 positions.append(cand)
+        while len(positions) < count:
+            positions.append(random.uniform(min_x, max_x))
 
         positions.sort()
         for i, sx in enumerate(positions):
@@ -3587,9 +3625,9 @@ class DreadHoundBoss(BaseEnemy):
         elif self.state == "DAZED":
             sprite_key = "dazed"
         elif self.state == "FLAMETHROWER":
-            sprite_key = "flame" if ((self.anim_timer // 5) % 2 == 0 and "flame" in self.anims) else "howl"
+            sprite_key = "flame" if "flame" in self.anims else "howl"
         elif self.state == "HOWL":
-            sprite_key = "howl" if ((self.anim_timer // 10) % 2 == 0 or "flame" not in self.anims) else "flame"
+            sprite_key = "howl"
         else:
             sprite_key = "idle_1" if ((self.anim_timer // 16) % 2 == 1 and "idle_1" in self.anims) else "idle"
 
@@ -3597,6 +3635,8 @@ class DreadHoundBoss(BaseEnemy):
         if sprite:
             draw_x = sx + (self.width - sprite.get_width()) // 2
             draw_y = sy + self.height - sprite.get_height() + 5
+            if self.state == "FLAMETHROWER":
+                draw_x += (1 if (self.anim_timer // 3) % 2 == 0 else -1)
             draw_sp = pygame.transform.flip(sprite, True, False) if self.facing_right else sprite
             draw_sprite_with_flash(surface, draw_sp, draw_x, draw_y, self.flash_timer)
         else:
@@ -3725,6 +3765,7 @@ class GigaToadBoss(BaseEnemy):
         self.vy = 0.0
         self.attack_counter = 0
         self.shield_flash_timer = 0
+        self.slam_impact_timer = 0
 
     @property
     def shield_active(self):
@@ -3931,6 +3972,8 @@ class GigaToadBoss(BaseEnemy):
             self.flash_timer -= 1
         if self.shield_flash_timer > 0:
             self.shield_flash_timer -= 1
+        if self.slam_impact_timer > 0:
+            self.slam_impact_timer -= 1
 
         player = room.active_player_ref
         audio = getattr(room.world_manager, "audio", None) if hasattr(room, "world_manager") else None
@@ -4022,6 +4065,7 @@ class GigaToadBoss(BaseEnemy):
 
                 self.state = "PANTING"
                 self.state_timer = max(46, int(round(135 - 78 * r)))
+                self.slam_impact_timer = 12
                 self.vx = 0.0
 
         elif self.state == "CHARGE_PUNCH_WINDUP":
@@ -4118,24 +4162,25 @@ class GigaToadBoss(BaseEnemy):
                 sprite = self.anims.get("punch")
         elif self.state == "CHARGE_PUNCH_DASH":
             punch_frames = self.anims.get("punch_frames") or []
-            if len(punch_frames) >= 4:
-                dash_seq = punch_frames[1:]
+            if len(punch_frames) >= 3:
+                dash_seq = punch_frames[1:3]
                 sprite = dash_seq[(self.anim_timer // 4) % len(dash_seq)]
             else:
                 sprite = self.anims.get("punch")
         elif self.state in ("PANTING", "DAZED", "HURT"):
-            dazed_frames = self.anims.get("dazed_frames") or []
-            if dazed_frames:
-                sprite = dazed_frames[(self.anim_timer // 9) % len(dazed_frames)]
+            slam_frames = self.anims.get("slam_frames") or []
+            if self.state == "PANTING" and self.slam_impact_timer > 0 and len(slam_frames) >= 4:
+                sprite = slam_frames[3]
             else:
-                sprite = self.anims.get("dazed")
+                dazed_frames = self.anims.get("dazed_frames") or []
+                if dazed_frames:
+                    sprite = dazed_frames[(self.anim_timer // 9) % len(dazed_frames)]
+                else:
+                    sprite = self.anims.get("dazed")
         elif abs(self.vx) > 0.35:
             walk_frames = self.anims.get("walk_frames") or []
-            enr_frames = self.anims.get("enraged_frames") or []
             step_div = max(3, int(round(7 - 3.5 * self.missing_hp_ratio)))
-            if self.phase == 3 and enr_frames and (self.anim_timer // step_div) % 3 == 0:
-                sprite = enr_frames[(self.anim_timer // step_div) % len(enr_frames)]
-            elif walk_frames:
+            if walk_frames:
                 sprite = walk_frames[(self.anim_timer // step_div) % len(walk_frames)]
             else:
                 sprite = self.anims.get("walk_0" if (self.anim_timer // 7) % 2 == 0 else "walk_1")
@@ -4166,8 +4211,8 @@ class GigaToadBoss(BaseEnemy):
                 (255, 95, 115) if self.phase == 3 else (255, 215, 75)
             )
             inner_col = (95, 245, 165) if self.phase < 3 else (255, 185, 75)
-            sh_x = sx + (self.width - 8 if self.facing_right else -10)
-            sh_rect = pygame.Rect(sh_x, sy + 6, 18, self.height - 12)
+            sh_x = sx + (self.width - 10 if self.facing_right else -14)
+            sh_rect = pygame.Rect(sh_x, sy - 14, 24, self.height + 6)
             start_ang = -1.15 if self.facing_right else (math.pi - 1.15)
             stop_ang = 1.15 if self.facing_right else (math.pi + 1.15)
             pygame.draw.arc(surface, shield_col, sh_rect, start_ang, stop_ang, 3)
@@ -4474,8 +4519,8 @@ class ThermalHeatVent:
         if sx < -40 or sx > INTERNAL_WIDTH + 40 or sy < -48 or sy > INTERNAL_HEIGHT + 32:
             return
         if self.is_active:
-            if assets and "lantern" in assets.lights:
-                lt = assets.lights["lantern"]
+            if assets and "orange" in assets.lights:
+                lt = assets.lights["orange"]
                 surface.blit(lt, (sx + 8 - lt.get_width() // 2, sy - 6 - lt.get_height() // 2), special_flags=pygame.BLEND_RGB_ADD)
             charge_ratio = self.use_frames_left / float(self.MAX_USE_FRAMES)
             # Translucent rising thermal glow column
@@ -4588,7 +4633,16 @@ class StinkBug(BaseEnemy):
         frames = self.anims.get(facing_key, [])
         if frames:
             sprite = frames[(self.anim_timer // 8) % len(frames)]
+            if self.state in ("STUNNED", "YANKED"):
+                sprite = pygame.transform.flip(sprite, False, True)
             draw_sprite_with_flash(surface, sprite, sx, sy, getattr(self, "flash_timer", 0))
+            if self.state == "STUNNED":
+                star_angle = self.anim_timer * 0.18
+                for i in range(2):
+                    ang = star_angle + i * math.pi
+                    star_x = int(self.center_x - camera_x + math.cos(ang) * 7)
+                    star_y = int(self.rect.top - 5 - camera_y + math.sin(ang) * 2)
+                    pygame.draw.circle(surface, (255, 240, 90), (star_x, star_y), 2)
         else:
             pygame.draw.ellipse(surface, (80, 160, 40), (sx + 4, sy + 4, 16, 12))
             pygame.draw.circle(surface, (140, 230, 45), (sx + 8, sy + 7), 3)
@@ -4606,7 +4660,7 @@ class IceWolfSpider(BaseEnemy):
     Can be stunned, stomped with Stomping Boots, or whipped with the tongue.
     """
     def __init__(self, spawn_x, spawn_y, enemy_anims):
-        super().__init__(spawn_x, spawn_y + 4, width=16, height=14)
+        super().__init__(spawn_x, spawn_y + 2, width=16, height=14)
         self.anims = enemy_anims.get("ice_spider", {})
         self.state = "CAMOUFLAGE"
         self.shiver_timer = 0
@@ -4742,7 +4796,15 @@ class IceWolfSpider(BaseEnemy):
         else:
             stalk_sp = self.anims.get("stalk_right" if self.facing_right else "stalk_left")
             if stalk_sp:
-                draw_sprite_with_flash(surface, stalk_sp, sx, sy, f_timer)
+                draw_sp = pygame.transform.flip(stalk_sp, False, True) if self.state in ("STUNNED", "YANKED") else stalk_sp
+                draw_sprite_with_flash(surface, draw_sp, sx, sy, f_timer)
+                if self.state == "STUNNED":
+                    star_angle = self.anim_timer * 0.18
+                    for i in range(2):
+                        ang = star_angle + i * math.pi
+                        star_x = int(self.center_x - camera_x + math.cos(ang) * 7)
+                        star_y = int(self.rect.top - 5 - camera_y + math.sin(ang) * 2)
+                        pygame.draw.circle(surface, (255, 240, 90), (star_x, star_y), 2)
             else:
                 pygame.draw.circle(surface, (170, 215, 250), (sx + 8, sy + 8), 7)
 
@@ -5116,7 +5178,7 @@ class FaloSnowmanBoss(BaseEnemy):
                 )
                 room.spawn_particle_burst(sx, sy, (185, 245, 255), count=8)
                 if audio:
-                    audio.play_sfx("throw")
+                    audio.play_sfx("spore")
                 self.ice_shield_hp -= 1
                 self.shield_throw_timer = 36 if self.phase == 1 else (28 if self.phase == 2 else 22)
 
@@ -5416,9 +5478,13 @@ class VoltJelly(BaseEnemy):
                 self.state = "PATROL"
             return
 
-        self.x = self.base_x + math.sin(self.anim_timer * 0.04) * 10.0
-        self.y = self.base_y + math.sin(self.anim_timer * 0.065) * 30.0
-        self.rect.topleft = (int(self.x), int(self.y))
+        next_x = self.base_x + math.sin(self.anim_timer * 0.04) * 10.0
+        next_y = self.base_y + math.sin(self.anim_timer * 0.065) * 30.0
+        probe = pygame.Rect(int(next_x), int(next_y), self.width, self.height)
+        if not room.rect_collides_with_solid(probe):
+            self.x = next_x
+            self.y = next_y
+            self.rect.topleft = (int(self.x), int(self.y))
 
     def draw(self, surface, camera_x, camera_y, assets=None):
         sx = int(self.rect.x - 3 - camera_x)
@@ -5431,7 +5497,7 @@ class VoltJelly(BaseEnemy):
         frames = self.anims.get("idle", [])
         if frames:
             sp = frames[(self.anim_timer // 10) % len(frames)]
-            surface.blit(sp, (sx, sy))
+            draw_sprite_with_flash(surface, sp, sx, sy, getattr(self, "flash_timer", 0))
         else:
             pygame.draw.circle(surface, (85, 245, 255), (cx_s, cy_s), 10)
         if self.shock_active:
@@ -5703,8 +5769,18 @@ class DemonSharkBoss(BaseEnemy):
             spd_mult = 1.0 + (self.phase - 1) * 0.35
             target_x = self.home_x + math.sin(self.anim_timer * 0.032 * spd_mult) * 145.0
             target_y = self.home_y + math.sin(self.anim_timer * 0.064 * spd_mult) * 55.0
-            self.x += (target_x - self.x) * 0.08
-            self.y += (target_y - self.y) * 0.08
+            next_x = self.x + (target_x - self.x) * 0.08
+            next_y = self.y + (target_y - self.y) * 0.08
+            min_y = 24.0
+            max_y = float(max(120, room.world_height - self.height - 24))
+            next_y = max(min_y, min(max_y, next_y))
+            probe = pygame.Rect(int(round(next_x)), int(round(next_y)), self.width, self.height)
+            if not room.rect_collides_with_solid(probe.inflate(-10, -10)):
+                self.x = next_x
+                self.y = next_y
+            else:
+                # Gently swim above/around interior reef ledges rather than clipping through stone
+                self.y = max(min_y, self.y - 1.5)
             self.rect.topleft = (int(round(self.x)), int(round(self.y)))
 
             if self.state_timer <= 0:
@@ -5724,7 +5800,13 @@ class DemonSharkBoss(BaseEnemy):
         elif self.state == "TORPEDO_WINDUP":
             if player is not None:
                 self.facing_right = (player.center_x > self.center_x)
-                self.y += (player.center_y - self.center_y) * 0.09
+                next_y = self.y + (player.center_y - self.center_y) * 0.09
+                min_y = 24.0
+                max_y = float(max(120, room.world_height - self.height - 24))
+                next_y = max(min_y, min(max_y, next_y))
+                probe = pygame.Rect(int(round(self.x)), int(round(next_y)), self.width, self.height)
+                if not room.rect_collides_with_solid(probe.inflate(-10, -10)):
+                    self.y = next_y
                 self.rect.y = int(round(self.y))
             if self.anim_timer % 3 == 0:
                 room.spawn_particle_burst(self.center_x, self.center_y, (255, 65, 95), count=5)
@@ -5751,6 +5833,7 @@ class DemonSharkBoss(BaseEnemy):
                 self.x = max_x
                 hit_wall = True
             elif room.rect_collides_with_solid(self.rect.inflate(-6, -6)):
+                self.x -= self.vx
                 hit_wall = True
             self.rect.x = int(round(self.x))
 
@@ -5846,13 +5929,17 @@ class DemonSharkBoss(BaseEnemy):
                 surface.blit(lt, (cx_s - lt.get_width() // 2, cy_s - lt.get_height() // 2), special_flags=pygame.BLEND_RGB_ADD)
 
         if self.state in ("TORPEDO_WINDUP", "TORPEDO_CHARGE"):
-            sp_key = "charge"
+            sp_key = "enraged" if (self.phase == 3 and "enraged" in self.anims) else "charge"
         elif self.state == "MAELSTROM_BARRAGE":
-            sp_key = "roar" if ((self.anim_timer // 10) % 2 == 0 and "roar" in self.anims) else "charge"
+            firing_burst = any(abs(self.state_timer - t_mark) <= 4 for t_mark in (55, 35, 15))
+            if firing_burst:
+                sp_key = "enraged" if (self.phase == 3 and "enraged" in self.anims) else "charge"
+            else:
+                sp_key = "roar" if "roar" in self.anims else "charge"
         elif self.state == "DAZED":
             sp_key = "dazed"
         elif self.phase == 3:
-            sp_key = "enraged" if (self.anim_timer // 8) % 2 == 0 else "charge"
+            sp_key = "enraged" if "enraged" in self.anims else "charge"
         else:
             sp_key = "idle" if (self.anim_timer // 12) % 2 == 0 else "idle_1"
 
@@ -6255,8 +6342,9 @@ class ShopMenu:
         pygame.draw.rect(surface, (28, 42, 66), header_rect, border_radius=6)
 
         short_name = self.shopkeeper_name.split(",")[0].strip()
-        title_surf = title_font.render(f"{short_name}'S EMPORIUM", True, (255, 225, 90))
-        surface.blit(title_surf, (frame_rect.left + 16, frame_rect.top + 7))
+        hdr_font = _get_modal_header_font(18)
+        title_surf = hdr_font.render(f"{short_name}'S EMPORIUM", True, (255, 225, 90))
+        surface.blit(title_surf, (frame_rect.left + 14, frame_rect.top + 7))
 
         pouch_text = f"BUG POUCH: {player.eaten_count} Bugs"
         pouch_surf = menu_font.render(pouch_text, True, (130, 245, 210))
@@ -6355,8 +6443,9 @@ def draw_inventory_screen(surface, title_font, menu_font, player, assets=None, s
 
     header_rect = pygame.Rect(frame_rect.left + 4, frame_rect.top + 4, frame_rect.width - 8, 26)
     pygame.draw.rect(surface, (22, 34, 52), header_rect, border_radius=6)
-    title_surf = title_font.render("FROGGY'S INVENTORY & GEAR", True, (245, 215, 75))
-    surface.blit(title_surf, (frame_rect.centerx - title_surf.get_width() // 2, frame_rect.top + 6))
+    inv_hdr_font = _get_modal_header_font(19)
+    title_surf = inv_hdr_font.render("FROGGY'S INVENTORY & GEAR", True, (245, 215, 75))
+    surface.blit(title_surf, (frame_rect.centerx - title_surf.get_width() // 2, frame_rect.top + 5))
 
     col_w = 265
     left_x = frame_rect.left + 16
@@ -6448,10 +6537,10 @@ def draw_inventory_screen(surface, title_font, menu_font, player, assets=None, s
     has_master = getattr(player, "has_master_key", False) or len(key_frags) >= 4
 
     frag_data = [
-        ("mantis", "Mantis Crest", "Emperor Mantis", (110, 245, 140)),
-        ("hound", "Hound Fang", "Dread Hound", (255, 100, 100)),
+        ("mantis", "Mantis Crest", "Mantis", (110, 245, 140)),
+        ("hound", "Hound Fang", "Hound", (255, 100, 100)),
         ("toad", "Toad Sigil", "Giga Toad", (255, 215, 80)),
-        ("falo", "Frost Shard", "Falo Snowman", (110, 225, 255)),
+        ("falo", "Frost Shard", "Falo", (110, 225, 255)),
     ]
 
     for fi, (fid, fname, fboss, fcol) in enumerate(frag_data):
@@ -6459,7 +6548,7 @@ def draw_inventory_screen(surface, title_font, menu_font, player, assets=None, s
         found = (fid in key_frags)
         badge = "[FOUND]" if found else "[MISSING]"
         col = fcol if found else (90, 105, 120)
-        surface.blit(menu_font.render(f"{fname:<12} {badge} ({fboss[:9]})", True, col), (sec3_rect.left + 10, fy))
+        surface.blit(menu_font.render(f"{fname:<12} {badge:<9} ({fboss})", True, col), (sec3_rect.left + 10, fy))
 
     mk_y = sec3_rect.top + 100
     if has_master:
@@ -6521,7 +6610,7 @@ def draw_inventory_screen(surface, title_font, menu_font, player, assets=None, s
     pygame.draw.rect(surface, (12, 18, 30), footer_rect, border_radius=4)
     pygame.draw.rect(surface, (45, 68, 98), footer_rect, 1, border_radius=4)
 
-    footer_text = "[UP/DOWN] Select  |  [A / ENTER] Use  |  [L / Q / E] Map Quick-Slot  |  [TAB / I] Close"
+    footer_text = "[UP/DOWN] Select | [SPACE/A] Use | [Q/L] Quick-Slot | [TAB/ESC] Close"
     f_surf = menu_font.render(footer_text, True, (160, 225, 245))
     surface.blit(f_surf, (footer_rect.centerx - f_surf.get_width() // 2, footer_rect.top + 2))
 
@@ -6601,6 +6690,7 @@ class BossRushManager:
         self.stage_clear_Pending = False
         self.advance_timer = 0
         self.split_flash_timer = 0
+        self.completion_age = 0
         self.best_total_frames = None
         self.best_splits = {}
         self.best_individual_times = {}
@@ -6655,9 +6745,21 @@ class BossRushManager:
         """Immediately ends Boss Rush or Boss Time Trial when Froggy dies (never records a win)."""
         self.active = False
         self.failed = True
+        self.completed = False
         self.stage_clear_Pending = False
         self.timer.running = False
         self.split_flash_timer = 0
+        self.completion_age = 0
+
+    def reset_ui(self):
+        """Clears Boss Rush / Time Trial state so completion overlays never leak into Adventure/Builder."""
+        self.active = False
+        self.completed = False
+        self.failed = False
+        self.stage_clear_Pending = False
+        self.timer.running = False
+        self.split_flash_timer = 0
+        self.completion_age = 0
 
     def start_rush(self, world, player, camera, audio=None):
         self.active = True
@@ -6721,7 +6823,10 @@ class BossRushManager:
         world.current_room.show_banner(f"TIME TRIAL: {stage_label}{pb_txt} - GO!")
 
     def update(self, world, player, camera, audio=None):
-        if not self.active or self.completed or self.failed:
+        if self.completed:
+            self.completion_age = getattr(self, "completion_age", 0) + 1
+            return
+        if not self.active or self.failed:
             return
 
         # Dying immediately ends Boss Rush / Boss Trial and NEVER counts as defeating the boss!
@@ -7116,7 +7221,10 @@ class TileMapRoom:
         self.poison_clouds = []
         self.steam_particles = []
         self.abyssal_vortices = []
+        self.defeated_boss_remnants = []
+        self.water_hazard_cells = set()
         self.checkpoint_pos = None
+        self.checkpoint_positions = []
         self.checkpoint_active = False
 
         # Lush Ambiance Collections (Auto-populated from terrain geometry!)
@@ -7152,6 +7260,7 @@ class TileMapRoom:
         self.solid_tiles.clear()
         self.autotiled_bricks.clear()
         self.water_hazards.clear()
+        self.water_hazard_cells.clear()
         self.waterfall_mists.clear()
         self.bubble_vents.clear()
         self.air_bubbles.clear()
@@ -7168,6 +7277,9 @@ class TileMapRoom:
         self.powerups.clear()
         self.props_list.clear()
         self.hanging_vines.clear()
+        self.defeated_boss_remnants.clear()
+        self.checkpoint_pos = None
+        self.checkpoint_positions.clear()
 
         door_bounds = {}
         rng = random.Random(hash(self.room_id) & 0xFFFFFFFF)
@@ -7242,6 +7354,7 @@ class TileMapRoom:
 
                 elif char in ('~', 'v'):
                     self.water_hazards.append(pygame.Rect(world_x, world_y, TILE_SIZE, TILE_SIZE))
+                    self.water_hazard_cells.add((row, col))
 
                 elif char == 'c':
                     self.waterfall_mists.append(pygame.Rect(world_x, world_y, TILE_SIZE, TILE_SIZE))
@@ -7251,20 +7364,28 @@ class TileMapRoom:
                     self.bubble_vents.append(vent_rect)
                     if self.theme == "underwater":
                         self.water_hazards.append(vent_rect)
+                        self.water_hazard_cells.add((row, col))
 
                 elif char == 'h':
                     self.heat_vent_candidates.append((world_x, world_y))
 
                 elif char in ('e', 'k'):
                     self.npc_spawns.append((char, world_x, world_y))
+                    if self.theme == "underwater":
+                        self.water_hazards.append(pygame.Rect(world_x, world_y, TILE_SIZE, TILE_SIZE))
+                        self.water_hazard_cells.add((row, col))
 
                 elif char == 'G':
                     self.grapple_nodes.append(pygame.Rect(world_x, world_y, TILE_SIZE, TILE_SIZE))
                     if self.theme == "underwater":
                         self.water_hazards.append(pygame.Rect(world_x, world_y, TILE_SIZE, TILE_SIZE))
+                        self.water_hazard_cells.add((row, col))
 
                 elif char == 'S':
                     self.default_spawn = (world_x, world_y)
+                    if self.theme == "underwater":
+                        self.water_hazards.append(pygame.Rect(world_x, world_y, TILE_SIZE, TILE_SIZE))
+                        self.water_hazard_cells.add((row, col))
 
                 # Check configured door portals BEFORE totems/checkpoints/enemies/powerups so doors are never shadowed
                 elif char in self.door_configs:
@@ -7273,6 +7394,9 @@ class TileMapRoom:
                     boss_targets = ("boss_sanctum", "hound_sanctum", "toad_colosseum", "falo_arena", "shark_sanctum")
                     is_boss_d = (cfg.get("target_room") in boss_targets) or (self.theme in ("sanctum", "hound_palace")) or (self.boss_trigger_x is not None)
                     self.door_tiles.append((world_x, world_y, is_boss_d, char))
+                    if self.theme == "underwater":
+                        self.water_hazards.append(tile_rect)
+                        self.water_hazard_cells.add((row, col))
                     if char not in door_bounds:
                         door_bounds[char] = tile_rect
                     else:
@@ -7280,10 +7404,17 @@ class TileMapRoom:
 
                 elif char == 'T':
                     self.props_list.append(("mantis_totem", world_x - 4, world_y - 16))
+                    if self.theme == "underwater":
+                        self.water_hazards.append(pygame.Rect(world_x, world_y, TILE_SIZE, TILE_SIZE))
+                        self.water_hazard_cells.add((row, col))
 
                 elif char == 'X':
                     self.checkpoint_pos = (world_x, world_y - 16)
+                    self.checkpoint_positions.append((world_x, world_y - 16))
                     self.props_list.append(("checkpoint_totem", world_x, world_y - 16))
+                    if self.theme == "underwater":
+                        self.water_hazards.append(pygame.Rect(world_x, world_y, TILE_SIZE, TILE_SIZE))
+                        self.water_hazard_cells.add((row, col))
 
                 elif char in ('<', '>'):
                     c_dir_x = -1.0 if char == '<' else 1.0
@@ -7291,6 +7422,7 @@ class TileMapRoom:
                     self.current_zones.append((pygame.Rect(world_x, world_y - TILE_SIZE, TILE_SIZE, TILE_SIZE * 3), c_dir_x, 0.0))
                     if self.theme == "underwater":
                         self.water_hazards.append(pygame.Rect(world_x, world_y, TILE_SIZE, TILE_SIZE))
+                        self.water_hazard_cells.add((row, col))
 
                 elif char in ('r', 'B'):
                     rock_rect = pygame.Rect(world_x, world_y, TILE_SIZE, TILE_SIZE)
@@ -7301,18 +7433,26 @@ class TileMapRoom:
                     self.enemy_spawns.append((char, world_x, world_y))
                     if self.theme == "underwater":
                         self.water_hazards.append(pygame.Rect(world_x, world_y, TILE_SIZE, TILE_SIZE))
+                        self.water_hazard_cells.add((row, col))
 
                 elif char in ('J', 'R', 'L', 'V'):
                     self.powerup_spawns.append((char, world_x, world_y))
                     if self.theme == "underwater":
                         self.water_hazards.append(pygame.Rect(world_x, world_y, TILE_SIZE, TILE_SIZE))
+                        self.water_hazard_cells.add((row, col))
+
+                elif char == '.' and self.theme == "underwater":
+                    self.water_hazards.append(pygame.Rect(world_x, world_y, TILE_SIZE, TILE_SIZE))
+                    self.water_hazard_cells.add((row, col))
 
                 col += 1
 
         for door_char, union_rect in door_bounds.items():
             cfg = self.door_configs.get(door_char)
             if cfg:
-                is_master = bool(cfg.get("is_master_key_door")) or (cfg.get("target_room") == "victory_chamber")
+                is_master = bool(cfg.get("is_master_key_door")) or (
+                    self.room_id == "toad_colosseum" and cfg.get("target_room") == "victory_chamber"
+                )
                 self.doors[door_char] = DoorPortal(
                     door_id=door_char,
                     rect=union_rect,
@@ -7442,8 +7582,14 @@ class TileMapRoom:
                     self.enemies.append(boss)
             elif char == 'O':
                 if not self.boss_defeated:
+                    self.defeated_boss_remnants.clear()
                     boss = FaloSnowmanBoss(wx, wy, self.enemy_anims)
                     self.enemies.append(boss)
+                elif not self.defeated_boss_remnants:
+                    remnant = FaloSnowmanBoss(wx, wy, self.enemy_anims)
+                    remnant.alive = False
+                    remnant.hp = 0
+                    self.defeated_boss_remnants.append(remnant)
             elif char in ('s', 'D'):
                 if not self.boss_defeated:
                     boss = DemonSharkBoss(wx, wy, self.enemy_anims)
@@ -7510,7 +7656,7 @@ class TileMapRoom:
                     elif boss_n == "FALO THE EVIL SNOWMAN":
                         audio.play_sfx("boss_roar")
                         audio.play_music("boss_snowman")
-                    elif boss_n == "ABYSSAL DEMON SHARK":
+                    elif boss_n in ("DEMON SHARK", "ABYSSAL DEMON SHARK"):
                         audio.play_sfx("boss_roar")
                         audio.play_music("boss_shark")
                     else:
@@ -7520,6 +7666,10 @@ class TileMapRoom:
         for enemy in self.enemies:
             if enemy.alive:
                 enemy.update(self)
+        for enemy in self.enemies:
+            if not enemy.alive and isinstance(enemy, FaloSnowmanBoss):
+                if enemy not in self.defeated_boss_remnants:
+                    self.defeated_boss_remnants.append(enemy)
         self.enemies = [e for e in self.enemies if e.alive]
 
         for npc in self.npcs:
@@ -7530,27 +7680,30 @@ class TileMapRoom:
         self.powerups = [p for p in self.powerups if not p.collected]
 
         # Checkpoint Idol interaction & Auto-Save (can only refresh health once, disabled in Boss Rush)
-        if self.checkpoint_pos and player is not None:
+        cp_list = self.checkpoint_positions if self.checkpoint_positions else ([self.checkpoint_pos] if self.checkpoint_pos else [])
+        if cp_list and player is not None:
             world_mgr = getattr(player, "world_manager_ref", None)
             game_mode = getattr(world_mgr, "game_mode", "")
             if game_mode not in ("BOSS_RUSH", "BOSS_TRIAL"):
-                cx, cy = self.checkpoint_pos
-                c_rect = pygame.Rect(cx - 8, cy - 8, 32, 40)
-                if c_rect.colliderect(player.rect):
-                    if not self.checkpoint_active:
-                        self.checkpoint_active = True
-                        if world_mgr is not None:
-                            world_mgr.activated_checkpoints.add(self.room_id)
-                        player.hp = getattr(player, "max_hp", PLAYER_MAX_HP)
-                        player.body_temp = 100.0
-                        player.oxygen = 100.0
-                        self.show_banner("CHECKPOINT IDOL ENERGIZED! FULL VITALITY RESTORED (ONE-TIME HEAL)")
-                        if audio:
-                            audio.play_sfx("powerup")
-                        self.spawn_particle_burst(cx + 8, cy + 12, (100, 240, 255), count=30)
-                        def_bosses = getattr(world_mgr, "defeated_bosses", set()) if world_mgr else set()
-                        vis_rooms = getattr(world_mgr, "visited_rooms", set()) if world_mgr else {self.room_id}
-                        SaveManager.save_to_disk(self.room_id, player, def_bosses, vis_rooms, world_mgr)
+                for cx, cy in cp_list:
+                    c_rect = pygame.Rect(cx - 8, cy - 8, 32, 40)
+                    if c_rect.colliderect(player.rect):
+                        if not self.checkpoint_active:
+                            self.checkpoint_active = True
+                            self.checkpoint_pos = (cx, cy)
+                            if world_mgr is not None:
+                                world_mgr.activated_checkpoints.add(self.room_id)
+                            player.hp = getattr(player, "max_hp", PLAYER_MAX_HP)
+                            player.body_temp = 100.0
+                            player.oxygen = 100.0
+                            self.show_banner("CHECKPOINT IDOL ENERGIZED! FULL VITALITY RESTORED (ONE-TIME HEAL)")
+                            if audio:
+                                audio.play_sfx("powerup")
+                            self.spawn_particle_burst(cx + 8, cy + 12, (100, 240, 255), count=30)
+                            def_bosses = getattr(world_mgr, "defeated_bosses", set()) if world_mgr else set()
+                            vis_rooms = getattr(world_mgr, "visited_rooms", set()) if world_mgr else {self.room_id}
+                            SaveManager.save_to_disk(self.room_id, player, def_bosses, vis_rooms, world_mgr)
+                        break
 
         # Poison gas clouds update
         for cloud in self.poison_clouds:
@@ -7731,6 +7884,7 @@ class TileMapRoom:
             self.grid[row][col] = '~' if self.theme == "underwater" else '.'
             if self.theme == "underwater":
                 self.water_hazards.append(pygame.Rect(rock_rect.x, rock_rect.y, TILE_SIZE, TILE_SIZE))
+                self.water_hazard_cells.add((row, col))
             wm = getattr(self, "world_manager", None)
             if wm is not None:
                 wm.destroyed_burrow_rocks.setdefault(self.room_id, set()).add((row, col))
@@ -7898,17 +8052,29 @@ class TileMapRoom:
                 surface.blit(tex, (sx, sy))
 
         # 5. ANIMATED BIOLUMINESCENT SWAMP WATER OR MOLTEN VOLCANIC MAGMA
-        if self.theme == "volcanic" and "lava" in self.assets.special_tiles:
+        is_lava = (self.theme == "volcanic" and "lava" in self.assets.special_tiles)
+        if is_lava:
             water_tex = self.assets.special_tiles["lava"][(pulse_timer // 6) % 4]
+            deep_fill = _get_overlay_surface(TILE_SIZE, TILE_SIZE, (210, 58, 16, 215))
         else:
             water_tex = self.assets.special_tiles["water"][(pulse_timer // 8) % 4]
+            deep_fill = _get_overlay_surface(TILE_SIZE, TILE_SIZE, (14, 78, 108, 128))
         if water_tex is None:
             water_tex = self.assets.special_tiles["water"][0]
         for w_rect in self.water_hazards:
             sx = int(w_rect.x - camera_x)
             sy = int(w_rect.y - camera_y)
             if -TILE_SIZE <= sx <= INTERNAL_WIDTH and -TILE_SIZE <= sy <= INTERNAL_HEIGHT:
-                if water_tex:
+                r_cell = w_rect.y // TILE_SIZE
+                c_cell = w_rect.x // TILE_SIZE
+                above_solid = (
+                    0 <= r_cell - 1 < self.rows
+                    and 0 <= c_cell < self.cols
+                    and self.grid[r_cell - 1][c_cell] in ('#', 'r', 'B')
+                )
+                if self.theme == "underwater" or (r_cell - 1, c_cell) in self.water_hazard_cells or above_solid:
+                    surface.blit(deep_fill, (sx, sy))
+                elif water_tex:
                     surface.blit(water_tex, (sx, sy))
 
         # 5B. CASCADING COLD WATERFALL MIST COLUMNS ('c' in Volcanic Magma Chasm)
@@ -8041,9 +8207,15 @@ class TileMapRoom:
                 # Metroid Airlock Doors (Cyan normal / Red boss blast shield)
                 m_surf = self.assets.special_tiles.get("metroid_door_red" if is_locked else "metroid_door_cyan")
                 if m_surf:
-                    mx = screen_door.centerx - m_surf.get_width() // 2
-                    my = screen_door.bottom - m_surf.get_height()
-                    surface.blit(m_surf, (mx, my))
+                    if screen_door.width > screen_door.height:
+                        rot_surf = _get_rotated_surface(m_surf, 90)
+                        mx = screen_door.centerx - rot_surf.get_width() // 2
+                        my = screen_door.centery - rot_surf.get_height() // 2
+                        surface.blit(rot_surf, (mx, my))
+                    else:
+                        mx = screen_door.centerx - m_surf.get_width() // 2
+                        my = screen_door.bottom - m_surf.get_height()
+                        surface.blit(m_surf, (mx, my))
 
             if is_locked:
                 seal_col = (255, 45, 65) if (pulse_timer // 5) % 2 == 0 else (210, 20, 40)
@@ -8063,6 +8235,9 @@ class TileMapRoom:
 
         for powerup in self.powerups:
             powerup.draw(surface, camera_x, camera_y)
+
+        for remnant in self.defeated_boss_remnants:
+            remnant.draw(surface, camera_x, camera_y, self.assets)
 
         for enemy in self.enemies:
             if enemy.alive:
@@ -8272,8 +8447,9 @@ class WorldManager:
             audio=audio,
         )
         if is_floor_door and offset_y < 0 and player is not None:
-            # Give a modest upward vault out of floor chutes so ascending feels crisp
-            player.vy = -4.8
+            # Give a crisp upward vault out of floor chutes and extra cooldown to avoid portal ping-pong
+            player.vy = -5.6
+            player.door_cooldown = max(player.door_cooldown, 48)
 
     def draw_fade_overlay(self, surface):
         if self.fade_alpha > 0:
@@ -8486,6 +8662,7 @@ class FroggyPlayer:
 
         self.on_ground = False
         self.touching_wall_dir = 0
+        self.is_wall_sliding = False
         self.coyote_timer = 0
         self.jump_buffer_timer = 0
         self.wall_jump_lock_timer = 0
@@ -8513,7 +8690,10 @@ class FroggyPlayer:
         self.projectiles = []
         self.animations = animations
         self.anim_state = "idle"
+        self.prev_anim_state = "idle"
         self.anim_timer = 0
+        self.state_anim_timer = 0
+        self.hurt_anim_timer = 0
 
     @property
     def center_x(self):
@@ -8563,6 +8743,8 @@ class FroggyPlayer:
         self.active_lasers.clear()
         self.laser_charge = 0
         self.double_jump_available = True
+        self.is_wall_sliding = False
+        self.hurt_anim_timer = 0
         self.door_cooldown = DOOR_COOLDOWN_FRAMES
         self.last_safe_pos = (float(spawn_x), float(spawn_y))
 
@@ -8672,20 +8854,23 @@ class FroggyPlayer:
             self.door_cooldown -= 1
         if self.invuln_timer > 0:
             self.invuln_timer -= 1
+        if self.hurt_anim_timer > 0:
+            self.hurt_anim_timer -= 1
 
         # Check water hazard immersion (Swimming Physics)
+        splash_col = (255, 135, 40) if room.theme == "volcanic" else (180, 235, 255)
         self.in_water = any(self.rect.colliderect(w) for w in room.water_hazards)
         if self.in_water and not self.prev_in_water:
             if audio:
                 audio.play_sfx("splash")
-            room.spawn_particle_burst(self.center_x, self.rect.bottom, (180, 235, 255), count=14)
+            room.spawn_particle_burst(self.center_x, self.rect.bottom, splash_col, count=14)
             self.vy *= 0.35
         elif not self.in_water and self.prev_in_water and self.vy < 0:
             # Water surface breach jump
             self.vy = min(self.vy, -5.2)
             if audio:
                 audio.play_sfx("splash")
-            room.spawn_particle_burst(self.center_x, self.rect.bottom, (180, 235, 255), count=14)
+            room.spawn_particle_burst(self.center_x, self.rect.bottom, splash_col, count=14)
         self.prev_in_water = self.in_water
 
         # Check Cold Waterfall Mist immersion ('c' in Volcanic Magma Chasm)
@@ -8734,6 +8919,7 @@ class FroggyPlayer:
                         self.hypothermia_timer = 0
                         self.hp -= 1
                         self.invuln_timer = PLAYER_INVULN_FRAMES // 2
+                        self.hurt_anim_timer = 18
                         room.spawn_particle_burst(self.center_x, self.center_y, (140, 220, 255), count=14)
                         if audio:
                             audio.play_sfx("env_damage")
@@ -8757,6 +8943,7 @@ class FroggyPlayer:
                         self.overheat_timer = 0
                         self.hp -= 1
                         self.invuln_timer = PLAYER_INVULN_FRAMES // 2
+                        self.hurt_anim_timer = 18
                         room.spawn_particle_burst(self.center_x, self.center_y, (255, 95, 35), count=16)
                         if audio:
                             audio.play_sfx("env_damage")
@@ -8798,6 +8985,7 @@ class FroggyPlayer:
                     self.drown_timer = 0
                     self.hp -= 1
                     self.invuln_timer = PLAYER_INVULN_FRAMES // 2
+                    self.hurt_anim_timer = 18
                     room.spawn_particle_burst(self.center_x, self.center_y, (80, 200, 255), count=14)
                     if audio:
                         audio.play_sfx("env_damage")
@@ -8835,8 +9023,8 @@ class FroggyPlayer:
         if not hazard_active:
             self.hazard_warning_timer = 0
 
-        # Friendly NPC & Master Key Door Interaction ([UP] button)
-        if controller.just_pressed["UP"] and not self.in_water:
+        # Friendly NPC & Master Key Door Interaction ([UP] button — works both on land and underwater!)
+        if controller.just_pressed["UP"]:
             # 1. Master Key Door unseal interaction check
             interacted_door = False
             for door in getattr(room, "doors", {}).values():
@@ -8908,8 +9096,13 @@ class FroggyPlayer:
         if getattr(room, "has_bottomless_pit", False) and self.rect.top > room.world_height + 8:
             self.hp -= 1
             self.invuln_timer = PLAYER_INVULN_FRAMES
+            self.hurt_anim_timer = 18
             self.tongue_state = "INACTIVE"
             self.tongue_length = 0.0
+            self.laser_charge = 0
+            if self.yanked_enemy is not None:
+                self.yanked_enemy.state = "STUNNED"
+                self.yanked_enemy = None
             self.vx = 0.0
             self.vy = 0.0
             if audio:
@@ -8966,11 +9159,12 @@ class FroggyPlayer:
                     self.tongue_state = "RETRACTING"
                     return
                 else:
-                    room.spawn_particle_burst(tip_x, tip_y, (220, 220, 240), count=8)
+                    if not getattr(boss, "shield_active", False):
+                        room.spawn_particle_burst(tip_x, tip_y, (220, 220, 240), count=8)
+                        if audio:
+                            audio.play_sfx("latch")
                     self.tongue_state = "HOLDING"
                     self.tongue_hold_timer = 4
-                    if audio:
-                        audio.play_sfx("latch")
                     return
 
             hit_enemy = room.get_enemy_at_point(tip_x, tip_y)
@@ -9160,6 +9354,14 @@ class FroggyPlayer:
     def _take_damage(self, push_from_x, room, audio=None):
         self.hp -= 1
         self.invuln_timer = PLAYER_INVULN_FRAMES
+        self.hurt_anim_timer = 18
+        if self.tongue_state == "SWINGING":
+            self.tongue_state = "RETRACTING"
+            self.retract_can_grapple = False
+            self.grapple_anchor = pygame.Vector2(0, 0)
+        if self.yanked_enemy is not None:
+            self.yanked_enemy.state = "STUNNED"
+            self.yanked_enemy = None
         push_dir = -1.0 if self.center_x < push_from_x else 1.0
         self.vx = push_dir * 3.8
         self.vy = -4.8
@@ -9274,6 +9476,7 @@ class FroggyPlayer:
         # WATER SWIMMING FLUID DYNAMICS (Zero Damage, 4-Way Swimming & Swim Kick)
         # ---------------------------------------------------------------------
         if self.in_water:
+            self.is_wall_sliding = False
             (dx, dy), _ = controller.get_dpad_vector(self.facing_right)
             # Buoyant gentle sinking (low terminal velocity in water)
             self.vy = min(self.vy + 0.08, 1.8)
@@ -9298,7 +9501,8 @@ class FroggyPlayer:
                 self.vy = -3.8 if dy >= 0 else -4.6
                 self.vx += (1.2 if self.facing_right else -1.2)
                 self.double_jump_available = True
-                room.spawn_particle_burst(self.center_x, self.rect.bottom, (180, 235, 255), count=8)
+                kick_col = (255, 135, 40) if room.theme == "volcanic" else (180, 235, 255)
+                room.spawn_particle_burst(self.center_x, self.rect.bottom, kick_col, count=8)
                 if audio:
                     audio.play_sfx("splash")
 
@@ -9350,13 +9554,13 @@ class FroggyPlayer:
                     self.vx = 0.0
 
         self.vy += GRAVITY
-        is_wall_sliding = (
+        self.is_wall_sliding = (
             not self.on_ground and
             self.touching_wall_dir != 0 and
             dx == self.touching_wall_dir and
             self.vy > 0
         )
-        if is_wall_sliding:
+        if self.is_wall_sliding:
             self.vy = min(self.vy, WALL_SLIDE_SPEED)
         else:
             self.vy = min(self.vy, MAX_FALL_SPEED)
@@ -9520,7 +9724,7 @@ class FroggyPlayer:
 
     def _update_animation_state(self):
         self.anim_timer += 1
-        if self.invuln_timer > PLAYER_INVULN_FRAMES - 18:
+        if self.hurt_anim_timer > 0 or self.invuln_timer > PLAYER_INVULN_FRAMES - 18:
             self.anim_state = "hurt"
         elif self.tongue_state == "SWINGING":
             self.anim_state = "swing"
@@ -9529,8 +9733,9 @@ class FroggyPlayer:
         elif self.tongue_state != "INACTIVE":
             self.anim_state = "tongue"
         elif not self.on_ground:
-            if self.touching_wall_dir != 0 and self.vy > 0:
+            if self.is_wall_sliding and self.touching_wall_dir != 0:
                 self.anim_state = "wall_slide"
+                self.facing_right = (self.touching_wall_dir > 0)
             elif self.vy < 0:
                 self.anim_state = "jump"
             else:
@@ -9539,6 +9744,12 @@ class FroggyPlayer:
             self.anim_state = "run"
         else:
             self.anim_state = "idle"
+
+        if self.anim_state != self.prev_anim_state:
+            self.state_anim_timer = 0
+            self.prev_anim_state = self.anim_state
+        else:
+            self.state_anim_timer += 1
 
     def get_current_sprite(self):
         facing_key = "right" if self.facing_right else "left"
@@ -9556,6 +9767,8 @@ class FroggyPlayer:
                 frame_index = min(2, len(frames) - 1)   # Quick natural blink (0.18s)
             else:
                 frame_index = min(3, len(frames) - 1)   # Headband breeze flutter (0.40s)
+        elif state == "jump":
+            frame_index = 0 if (self.state_anim_timer < 4 and len(frames) > 1) else (len(frames) - 1)
         elif state == "swim":
             frame_index = (self.anim_timer // 14) % len(frames)
         elif state == "swing":
@@ -9596,13 +9809,14 @@ class FroggyPlayer:
             pygame.draw.rect(surface, orb_col, (bar_x, bar_y, int(bar_w * ratio), 3))
 
         if self.tongue_state != "INACTIVE":
-            start_pos = (int(self.center_x - camera_x), int(self.center_y - camera_y))
             if self.tongue_state == "SWINGING":
+                start_pos = (int(self.center_x - camera_x), int(self.center_y - camera_y))
                 end_pos = (
                     int(self.grapple_anchor.x - camera_x),
                     int(self.grapple_anchor.y - camera_y)
                 )
             else:
+                start_pos = (int(self.mouth_x - camera_x), int(self.mouth_y - camera_y))
                 tip_x = self.center_x + self.tongue_dir_x * self.tongue_length
                 tip_y = self.center_y + self.tongue_dir_y * self.tongue_length
                 end_pos = (int(tip_x - camera_x), int(tip_y - camera_y))
@@ -9616,6 +9830,8 @@ class FroggyPlayer:
         sprite = self.get_current_sprite()
         draw_x = int(self.center_x - sprite.get_width() * 0.5 - camera_x)
         draw_y = int(self.rect.bottom - sprite.get_height() - camera_y)
+        if self.anim_state == "swim":
+            draw_y += 4
         surface.blit(sprite, (draw_x, draw_y))
         wrap_w = getattr(self, "active_room_wrap_width", 0)
         if wrap_w > 0:
@@ -10774,9 +10990,14 @@ class StoryCutscene:
                 prev_hit = True
 
         if controller is not None:
-            if controller.just_pressed.get("A") or controller.just_pressed.get("START") or controller.just_pressed.get("RIGHT"):
+            if (
+                controller.just_pressed.get("A")
+                or controller.just_pressed.get("B")
+                or controller.just_pressed.get("START")
+                or controller.just_pressed.get("RIGHT")
+            ):
                 advance_hit = True
-            elif controller.just_pressed.get("B"):
+            elif controller.just_pressed.get("SELECT"):
                 skip_hit = True
             elif controller.just_pressed.get("LEFT"):
                 prev_hit = True
@@ -10817,6 +11038,8 @@ class StoryCutscene:
         frames = bucket.get(state_name) or bucket.get("idle") or []
         if not frames:
             return None
+        if state_name == "jump":
+            return frames[-1]
         return frames[(self.anim_timer // 12) % len(frames)]
 
     def _draw_diorama(self, surface, small_font):
@@ -11040,7 +11263,14 @@ class LoreCodexMenu:
     def __init__(self, assets, enemy_anims=None, progress=None):
         self.assets = assets
         self.enemy_anims = enemy_anims or {}
-        self.progress = progress or _extract_codex_progress()
+        base_progress = _extract_codex_progress()
+        if progress:
+            for k, v in progress.items():
+                if k == "relic_flags" and isinstance(v, dict):
+                    base_progress["relic_flags"].update(v)
+                else:
+                    base_progress[k] = v
+        self.progress = base_progress
         self.tab_index = 0
         self.item_index = 0
         self.anim_timer = 0
@@ -11104,7 +11334,7 @@ class LoreCodexMenu:
                 action_hit = True
 
         if controller is not None:
-            if controller.just_pressed.get("B") or controller.just_pressed.get("SELECT") or controller.just_pressed.get("START"):
+            if controller.just_pressed.get("SELECT") or controller.just_pressed.get("START"):
                 close_hit = True
             if controller.just_pressed.get("UP"):
                 up_hit = True
@@ -11114,7 +11344,7 @@ class LoreCodexMenu:
                 left_hit = True
             if controller.just_pressed.get("RIGHT"):
                 right_hit = True
-            if controller.just_pressed.get("A") or controller.just_pressed.get("Y"):
+            if controller.just_pressed.get("A") or controller.just_pressed.get("B") or controller.just_pressed.get("Y"):
                 action_hit = True
 
         if close_hit:
@@ -11879,6 +12109,14 @@ async def main():
     codex_menu = None
     codex_return_state = "TITLE"
 
+    def resume_active_room_music():
+        cur_boss = world.current_room.get_active_boss()
+        boss_audio = WorldManager._BOSS_ROOM_AUDIO.get(world.current_room.room_id)
+        if cur_boss is not None and cur_boss.awakened and not world.current_room.boss_defeated and boss_audio:
+            audio.play_music(boss_audio[1])
+        else:
+            audio.play_room_music(world.current_room)
+
     def launch_cutscene(cutscene_id, return_state="PLAYING", finish_room_music=True):
         nonlocal active_cutscene, cutscene_return_state, cutscene_finish_room_music, game_state
         active_cutscene = StoryCutscene(
@@ -11935,7 +12173,7 @@ async def main():
             elif controller.jump_just_pressed or controller.just_pressed["START"]:
                 audio.play_sfx("select")
                 if has_save and title_selected_index == 0:
-                    boss_rush.active = False
+                    boss_rush.reset_ui()
                     save_data = SaveManager.load_from_disk()
                     game_mode = "ADVENTURE"
                     world, player = SaveManager.restore_to_game(
@@ -11948,7 +12186,7 @@ async def main():
                     else:
                         game_state = "PLAYING"
                 elif (not has_save and title_selected_index == 0) or (has_save and title_selected_index == 1):
-                    boss_rush.active = False
+                    boss_rush.reset_ui()
                     game_mode = "ADVENTURE"
                     SaveManager.delete_save()
                     world = WorldManager(WORLD_BLUEPRINTS, assets, enemy_anims, starting_room_id="level_1", game_mode="ADVENTURE")
@@ -11983,7 +12221,7 @@ async def main():
                 elif (not has_save and title_selected_index == 5) or (has_save and title_selected_index == 6):
                     game_state = "CONTROLS_EXPLAINER"
                 elif (not has_save and title_selected_index == 6) or (has_save and title_selected_index == 7):
-                    boss_rush.active = False
+                    boss_rush.reset_ui()
                     game_mode = "BUILDER"
                     world = WorldManager(WORLD_BLUEPRINTS, assets, enemy_anims, starting_room_id="sandbox_room", game_mode="BUILDER")
                     player = FroggyPlayer(0, 0, animations)
@@ -12072,7 +12310,7 @@ async def main():
 
             controller.update()
             trial_options = len(BossRushManager.STAGES) + 1
-            if close_select or controller.just_pressed["SELECT"] or controller.just_pressed["B"]:
+            if close_select or controller.just_pressed["SELECT"]:
                 audio.play_sfx("cursor")
                 game_state = "TITLE"
             elif controller.just_pressed["UP"]:
@@ -12196,33 +12434,39 @@ async def main():
             if world.active_shop is not None:
                 game_state = "SHOP"
 
-            if world.is_transitioning:
-                world.update_transition(player, camera, audio)
-            else:
-                world.current_room.update_entities(player, audio, pulse_timer)
-                player.update(controller, world.current_room, world, audio)
+            if game_state == "PLAYING":
+                if world.is_transitioning:
+                    world.update_transition(player, camera, audio)
+                else:
+                    world.current_room.update_entities(player, audio, pulse_timer)
+                    player.update(controller, world.current_room, world, audio)
 
-                if player.hp <= 0:
-                    player.hp = 0
-                    if game_mode in ("BOSS_RUSH", "BOSS_TRIAL"):
-                        boss_rush.fail_rush()
-                    game_state = "GAME_OVER"
-                    audio.play_sfx("game_over")
-                    audio.stop_music()
-                elif game_mode in ("BOSS_RUSH", "BOSS_TRIAL"):
-                    boss_rush.update(world, player, camera, audio)
-                    if game_mode == "BOSS_TRIAL" and boss_rush.completed and pygame.key.get_pressed()[pygame.K_r]:
-                        audio.play_sfx("select")
-                        room_id, _ = BossRushManager.STAGES[boss_rush.stage_index]
-                        world = WorldManager(WORLD_BLUEPRINTS, assets, enemy_anims, starting_room_id=room_id, game_mode="BOSS_TRIAL")
-                        player = FroggyPlayer(0, 0, animations)
-                        boss_rush.start_individual_trial(boss_rush.stage_index, world, player, camera, audio)
+                    if player.hp <= 0:
+                        player.hp = 0
+                        if game_mode in ("BOSS_RUSH", "BOSS_TRIAL"):
+                            boss_rush.fail_rush()
+                        game_state = "GAME_OVER"
+                        audio.play_sfx("game_over")
+                        audio.stop_music()
+                    elif game_mode in ("BOSS_RUSH", "BOSS_TRIAL"):
+                        boss_rush.update(world, player, camera, audio)
+                        if (
+                            game_mode == "BOSS_TRIAL"
+                            and boss_rush.completed
+                            and boss_rush.completion_age >= 30
+                            and controller.just_pressed["R"]
+                        ):
+                            audio.play_sfx("select")
+                            room_id, _ = BossRushManager.STAGES[boss_rush.stage_index]
+                            world = WorldManager(WORLD_BLUEPRINTS, assets, enemy_anims, starting_room_id=room_id, game_mode="BOSS_TRIAL")
+                            player = FroggyPlayer(0, 0, animations)
+                            boss_rush.start_individual_trial(boss_rush.stage_index, world, player, camera, audio)
 
-                camera.update(player, shake_timer=world.current_room.screen_shake_timer)
-                if world.pending_cutscene and game_mode == "ADVENTURE" and player.hp > 0:
-                    cid = world.pending_cutscene
-                    world.pending_cutscene = None
-                    launch_cutscene(cid, return_state="PLAYING", finish_room_music=True)
+                    camera.update(player, shake_timer=world.current_room.screen_shake_timer)
+                    if world.pending_cutscene and game_mode == "ADVENTURE" and player.hp > 0:
+                        cid = world.pending_cutscene
+                        world.pending_cutscene = None
+                        launch_cutscene(cid, return_state="PLAYING", finish_room_music=True)
 
             world.current_room.draw(snes_canvas, camera.render_x, camera.render_y, pulse_timer, include_screen_layers=False)
             player.draw(snes_canvas, camera.render_x, camera.render_y, assets)
@@ -12256,7 +12500,10 @@ async def main():
             elif controller.just_pressed["DOWN"]:
                 pause_selected_index = (pause_selected_index + 1) % 6
                 audio.play_sfx("cursor")
-            elif controller.jump_just_pressed or controller.just_pressed["START"]:
+            elif controller.just_pressed["START"]:
+                audio.play_sfx("cursor")
+                game_state = "PLAYING"
+            elif controller.jump_just_pressed:
                 audio.play_sfx("select")
                 if pause_selected_index == 0:
                     game_state = "PLAYING"
@@ -12280,8 +12527,7 @@ async def main():
                         audio.play_sfx("cooldown")
                     game_state = "PLAYING"
                 elif pause_selected_index == 4:
-                    boss_rush.active = False
-                    boss_rush.timer.running = False
+                    boss_rush.reset_ui()
                     game_state = "TITLE"
                     audio.play_music("title")
                 elif pause_selected_index == 5:
@@ -12444,9 +12690,12 @@ async def main():
                 res = active_cutscene.handle_input(controller, key_events, audio=audio)
                 if res in ("DONE", "SKIP"):
                     if cutscene_finish_room_music:
-                        audio.play_room_music(world.current_room)
+                        resume_active_room_music()
                     elif cutscene_return_state == "LORE_CODEX":
-                        audio.play_music("title") if codex_return_state == "TITLE" else audio.play_room_music(world.current_room)
+                        if codex_return_state == "TITLE":
+                            audio.play_music("title")
+                        else:
+                            resume_active_room_music()
                     game_state = cutscene_return_state
                 else:
                     active_cutscene.draw(snes_canvas, menu_font, hud_font)
@@ -12472,7 +12721,7 @@ async def main():
                     if codex_return_state == "TITLE":
                         audio.play_music("title")
                     elif codex_return_state == "PAUSED":
-                        audio.play_room_music(world.current_room)
+                        resume_active_room_music()
                     game_state = codex_return_state
                 elif act == "REPLAY_CUTSCENE":
                     launch_cutscene(payload, return_state="LORE_CODEX", finish_room_music=False)
