@@ -42,6 +42,7 @@ FOR THE NEPHEW (UNDER THE HOOD WALKTHROUGH):
 import copy
 import json
 import os
+import sys
 
 TILE_SIZE = 16
 
@@ -286,6 +287,13 @@ TILE_LEGEND = {
         'solid': False,
         'desc': 'Colossal abyssal apex shark boss! Weak to charged Muhlaser frogbeams.',
         'color': (255, 55, 85),
+    },
+    'K': {
+        'name': 'Tempest Roc Boss',
+        'category': 'boss',
+        'solid': False,
+        'desc': 'Colossal 3-Phase Sky Storm Raptor boss guarding the Nimbus Summit Aerie.',
+        'color': (255, 205, 85),
     },
 }
 
@@ -1586,7 +1594,7 @@ BUILTIN_BLUEPRINTS = {
                 "dialogue": [
                     "MAGNIFICENT! You crossed earth, flame, frost, and abyss to reunite the Kingdom with the Sky!",
                     "Shattering the cloud-stone gate mid-swing proved mastery worthy of the Ancient Amphibians!",
-                    "Step through Portal [6] anytime to return to the Sacred Lilypad Sanctuary below. Ribbit!",
+                    "Brave Portal [A] atop the cloud arch to challenge Tempest Roc, or Portal [6] back to Sanctuary!",
                 ],
             },
         ],
@@ -1603,14 +1611,20 @@ BUILTIN_BLUEPRINTS = {
                 "spawn_offset_x": -24,
                 "spawn_offset_y": 0,
             },
+            "A": {
+                "target_room": 'l2_sky_sanctum',
+                "target_door": 'A',
+                "spawn_offset_x": 26,
+                "spawn_offset_y": 0,
+            },
         },
         "ascii_grid": [
             "............................................",
             "............................................",
             "............................................",
             "....................G.......................",
-            "............................................",
-            "............................................",
+            "......................A.....................",
+            "......................A.....................",
             ".................#######....................",
             "............................................",
             "............................................",
@@ -1630,12 +1644,55 @@ BUILTIN_BLUEPRINTS = {
             "############################################",
         ],
     },
+    # L2-4. TEMPEST ROC AERIE (Level 2 Sky Colossus)
+    "l2_sky_sanctum": {
+        "title": "L2-4. TEMPEST ROC AERIE",
+        "theme": 'sky_clouds',
+        "bg_color": (108, 184, 242),
+        "map_coords": (2, 0),
+        "map_grid": 2,
+        "boss_trigger_x": 80,
+        "doors": {
+            "A": {
+                "target_room": 'l2_sky_summit',
+                "target_door": 'A',
+                "spawn_offset_x": -24,
+                "spawn_offset_y": 0,
+            },
+        },
+        "ascii_grid": [
+            "............................................",
+            "#..........................................#",
+            "#..........................................#",
+            "#..........................................#",
+            "#..........................................#",
+            "#..........G.........G.........G...........#",
+            "#..........................................#",
+            "#..........................................#",
+            "#...............................K..........#",
+            "#..........................................#",
+            "#..........................................#",
+            "#..........................................#",
+            "#......######..................######......#",
+            "#..........................................#",
+            "#..........................................#",
+            "A..........................................#",
+            "A..........................................#",
+            "A...S...............T......................#",
+            "############################################",
+            "############################################",
+            "############################################",
+            "############################################",
+            "############################################",
+        ],
+    },
 }
 
 # =============================================================================
 # MODULAR LEVEL STORAGE & RUNTIME REGISTRY
 # =============================================================================
-LEVELS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "levels")
+_BASE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+LEVELS_DIR = os.path.join(_BASE_DIR, "levels")
 
 # Active runtime blueprints registry (combines built-ins + custom levels)
 WORLD_BLUEPRINTS = {}
@@ -1705,7 +1762,7 @@ def list_zones():
 
         # Count enemies and bosses from grid
         enemy_chars = {'E', 'F', 'N', 'W', 'b', 'w', 'p', 'a', 'j'}
-        boss_chars = {'M', 'H', 'Q', 'O', 's'}
+        boss_chars = {'M', 'H', 'Q', 'O', 's', 'K'}
         enemy_count = 0
         has_boss = False
         for row in grid:

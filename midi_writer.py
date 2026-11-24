@@ -1539,8 +1539,66 @@ def compose_l2_skyfrog(filepath: str):
     midi.save(filepath)
 
 
+def compose_boss_roc(filepath: str):
+    """56-Bar Tempest Roc Sky Colossus Theme (152 BPM, A Dorian Storm-Aerial Climax)."""
+    midi = MidiFile(tempo_bpm=152.0)
+    tr_lead = setup_track(midi, "Sky Storm Synth Lead", 0, 81, 114, 64)
+    tr_brass = setup_track(midi, "Tempest Wing Brass", 1, 61, 108, 36)
+    tr_arp = setup_track(midi, "Lightning Harp Arpeggios", 2, 46, 98, 94)
+    tr_bass = setup_track(midi, "Thunder Gale Bass", 3, 38, 118, 64)
+    tr_strings = setup_track(midi, "Stratosphere Strings", 4, 48, 86, 48)
+    tr_drums = setup_track(midi, "Aerial Colossus Drums", 9, None, 118, 64)
+
+    Am, G, F, Em, Dm, C, E7, Bm = (
+        (69, 72, 76), (67, 71, 74), (65, 69, 72), (64, 67, 71),
+        (62, 65, 69), (60, 64, 67), (64, 68, 71, 74), (71, 74, 78),
+    )
+    prog_A = [(45, Am), (45, Am), (43, G), (41, F), (45, Am), (40, Em), (38, Dm), (40, E7)]
+    prog_B = [(41, F), (43, G), (45, Am), (48, C), (38, Dm), (43, G), (45, Am), (40, E7)]
+    prog_C = [(47, Bm), (43, G), (45, Am), (40, Em), (41, F), (38, Dm), (40, E7), (45, Am)]
+
+    gale_4bar = [
+        [(0.0, 69, 0.4, 108), (0.5, 72, 0.4, 106), (1.0, 76, 0.4, 112), (1.5, 79, 0.4, 110), (2.0, 81, 0.8, 116), (3.0, 76, 0.8, 108)],
+        [(0.0, 79, 0.4, 110), (0.5, 78, 0.4, 106), (1.0, 76, 0.4, 108), (1.5, 74, 0.4, 104), (2.0, 72, 0.8, 110), (3.0, 74, 0.8, 106)],
+        [(0.0, 76, 0.4, 110), (0.5, 79, 0.4, 108), (1.0, 81, 0.4, 114), (1.5, 84, 0.4, 116), (2.0, 83, 0.8, 112), (3.0, 79, 0.8, 108)],
+        [(0.0, 76, 0.4, 108), (0.5, 74, 0.4, 104), (1.0, 72, 0.4, 106), (1.5, 71, 0.4, 104), (2.0, 69, 0.8, 110), (3.0, 76, 0.8, 112)],
+    ]
+    lightning_2bar = [
+        [(i * 0.25, p, 0.22, 104 + (i % 4) * 4) for i, p in enumerate([81, 79, 76, 74, 72, 74, 76, 79, 81, 83, 84, 83, 81, 79, 76, 74])],
+        [(i * 0.25, p, 0.22, 104 + (i % 4) * 4) for i, p in enumerate([79, 76, 74, 72, 71, 72, 74, 76, 79, 81, 83, 81, 79, 76, 74, 72])],
+    ]
+
+    sections = [(0, "INTRO"), (4, "A"), (12, "B"), (20, "A"), (28, "C"), (36, "B"), (44, "CLIMAX"), (52, "TURN")]
+    total_bars = 56
+    for bar in range(total_bars):
+        sec, b_sec, is_sec = section_pos(bar, sections)
+        if sec == "INTRO":
+            root, chord = prog_A[b_sec % 4]
+            emit_arp_bar(tr_arp, 2, bar, chord, "up_down", 16, 12, 94)
+            emit_bass_bar(tr_bass, 3, bar, root, chord, "driving_16th", b_sec, 108)
+            emit_drum_bar(tr_drums, bar, "sky_arcade", b_sec, is_sec, b_sec == 3, bar, 0.96)
+            if b_sec >= 2:
+                emit_bar_phrase(tr_brass, 1, bar, gale_4bar[b_sec], 0, 0.96, total_bars)
+            continue
+
+        prog = prog_B if sec in ("B", "CLIMAX") else (prog_C if sec == "C" else prog_A)
+        root, chord = prog[b_sec % 8]
+        shift = 2 if sec == "CLIMAX" else 0
+        mel = lightning_2bar[b_sec % 2] if sec in ("C", "CLIMAX") and b_sec % 2 == 1 else gale_4bar[b_sec % 4]
+
+        emit_bar_phrase(tr_lead, 0, bar, mel, shift, 1.04, total_bars)
+        tr_strings.add_chord(4, [p + shift for p in chord], bar * BAR_TICKS, BAR_TICKS - 30, 82)
+        emit_arp_bar(tr_arp, 2, bar, [p + shift for p in chord], "up_down", 8, 12, 88)
+        for beat in (0, 2):
+            tr_brass.add_chord(1, [p + shift - 12 for p in chord], bar * BAR_TICKS + beat * TICKS_PER_BEAT, 320, 96)
+        emit_bass_bar(tr_bass, 3, bar, root + shift, [p + shift for p in chord], "driving_16th", b_sec, 114)
+        emit_drum_bar(tr_drums, bar, "sky_arcade", b_sec, is_sec, (b_sec % 4 == 3) or bar == total_bars - 1, bar, 1.05)
+
+    midi.save(filepath)
+
+
 def build_all_midi_soundtrack():
-    """Generates all 17 extended Standard MIDI soundtrack files into assets/music/."""
+    """Generates all 18 extended Standard MIDI soundtrack files into assets/music/."""
     music_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "music")
     os.makedirs(music_dir, exist_ok=True)
     print(f"[MidiComposer] Generating complete 16-bit MIDI soundtrack into {music_dir}...")
@@ -1551,6 +1609,7 @@ def build_all_midi_soundtrack():
     compose_boss_toad(os.path.join(music_dir, "boss_toad.mid"))
     compose_boss_falo_snowman(os.path.join(music_dir, "boss_snowman.mid"))
     compose_boss_shark(os.path.join(music_dir, "boss_shark.mid"))
+    compose_boss_roc(os.path.join(music_dir, "boss_roc.mid"))
     compose_glacial_hot_springs(os.path.join(music_dir, "ice_hot_springs.mid"))
     compose_title_theme(os.path.join(music_dir, "title_theme.mid"))
     compose_volcanic_magma(os.path.join(music_dir, "volcanic_magma.mid"))
@@ -1563,7 +1622,7 @@ def build_all_midi_soundtrack():
     compose_l2_tree_ascent(os.path.join(music_dir, "l2_tree_ascent.mid"))
     compose_l2_skyfrog(os.path.join(music_dir, "l2_skyfrog.mid"))
 
-    print("[MidiComposer] All 17 extended Standard MIDI soundtrack files successfully composed and saved!")
+    print("[MidiComposer] All 18 extended Standard MIDI soundtrack files successfully composed and saved!")
 
 
 if __name__ == "__main__":

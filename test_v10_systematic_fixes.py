@@ -216,10 +216,22 @@ def test_09_dread_hound_palace_background():
     assert os.path.exists("assets/backgrounds/bg_hound_palace.png")
 
 
+def _read_engine_sources():
+    chunks = []
+    if os.path.exists("froggy_engine.py"):
+        with open("froggy_engine.py", "r", encoding="utf-8") as f:
+            chunks.append(f.read())
+    if os.path.isdir("froggy"):
+        for fname in sorted(os.listdir("froggy")):
+            if fname.endswith(".py"):
+                with open(os.path.join("froggy", fname), "r", encoding="utf-8") as f:
+                    chunks.append(f.read())
+    return "\n".join(chunks)
+
+
 def test_10_underwater_currents_animation():
     """Requirement 10: Multi-band hydrodynamic streamlines and cavitation bubbles in engine."""
-    with open("froggy_engine.py", "r", encoding="utf-8") as f:
-        src = f.read()
+    src = _read_engine_sources()
     assert "Cavitation Micro-Bubbles" in src or "Sinusoidal Wave Ribbons" in src
 
 
@@ -230,8 +242,7 @@ def test_11_side_bar_gauges_and_warning_chimes():
     for sfx_name in ["env_damage", "low_hp_chime", "cold_warning", "heat_warning", "oxygen_warning"]:
         assert sfx_name in audio.sfx, f"SFX '{sfx_name}' missing from RetroAudioEngine!"
 
-    with open("froggy_engine.py", "r", encoding="utf-8") as f:
-        src = f.read()
+    src = _read_engine_sources()
     # Side bar graphs in HUD
     assert "SIDE HUD VERTICAL BAR GAUGES" in src
     # Numeric indicators removed from top badges

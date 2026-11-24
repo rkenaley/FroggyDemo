@@ -20,7 +20,7 @@
       "dialogue": [
         "MAGNIFICENT! You crossed earth, flame, frost, and abyss to reunite the Kingdom with the Sky!",
         "Shattering the cloud-stone gate mid-swing proved mastery worthy of the Ancient Amphibians!",
-        "Step through Portal [6] anytime to return to the Sacred Lilypad Sanctuary below. Ribbit!"
+        "Brave Portal [A] atop the cloud arch to challenge Tempest Roc, or Portal [6] back to Sanctuary!"
       ]
     }
   ],
@@ -36,6 +36,12 @@
       "target_door": "7",
       "spawn_offset_x": -24,
       "spawn_offset_y": 0
+    },
+    "A": {
+      "target_room": "l2_sky_sanctum",
+      "target_door": "A",
+      "spawn_offset_x": 26,
+      "spawn_offset_y": 0
     }
   },
   "ascii_grid": [
@@ -43,8 +49,8 @@
     "............................................",
     "............................................",
     "....................G.......................",
-    "............................................",
-    "............................................",
+    "......................A.....................",
+    "......................A.....................",
     ".................#######....................",
     "............................................",
     "............................................",

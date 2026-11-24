@@ -78,11 +78,12 @@ def run_all_tests():
     assert hit_ok is True and toad.hp < hp_before, "Panting Giga Toad should take damage from tongue whip"
     print("[PASS] 2. Giga Toad 90 HP & Championship Brawler Guard Shield verified.")
 
-    # 3. Verify Boss Rush 5 Stages, Flash-Only Split Overlay & No-Muhlaser Rule
+    # 3. Verify Boss Rush 6 Stages, Flash-Only Split Overlay & No-Muhlaser Rule
     camera = fe.SmoothCamera(world.current_room.world_width, world.current_room.world_height)
     boss_rush = fe.BossRushManager()
-    assert len(boss_rush.STAGES) == 5, "Boss Rush should have 5 stages including Demon Shark"
-    assert boss_rush.STAGES[-1][0] == "shark_sanctum", "Stage 5 of Boss Rush must be shark_sanctum (Demon Shark)"
+    assert len(boss_rush.STAGES) == 6, "Boss Rush should have 6 stages including Demon Shark & Tempest Roc"
+    assert boss_rush.STAGES[4][0] == "shark_sanctum", "Stage 5 of Boss Rush must be shark_sanctum (Demon Shark)"
+    assert boss_rush.STAGES[-1][0] == "l2_sky_sanctum", "Stage 6 of Boss Rush must be l2_sky_sanctum (Tempest Roc)"
 
     boss_rush.start_rush(world, player, camera, audio)
     assert boss_rush.active is True and boss_rush.failed is False

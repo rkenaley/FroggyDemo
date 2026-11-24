@@ -151,7 +151,7 @@ def test_arcade_boss_rush_and_split_timer(world, player, camera, audio):
     canvas = pygame.Surface((fe.INTERNAL_WIDTH, fe.INTERNAL_HEIGHT))
     font = pygame.font.SysFont("monospace", 10, bold=True)
 
-    expected_rooms = ["boss_sanctum", "hound_sanctum", "toad_colosseum", "falo_arena", "shark_sanctum"]
+    expected_rooms = ["boss_sanctum", "hound_sanctum", "toad_colosseum", "falo_arena", "shark_sanctum", "l2_sky_sanctum"]
     orig_records = fe.BossRushManager.RECORDS_FILE
     temp_records = "test_v6_boss_rush_records.json"
     fe.BossRushManager.RECORDS_FILE = temp_records
@@ -181,12 +181,12 @@ def test_arcade_boss_rush_and_split_timer(world, player, camera, audio):
                 for _ in range(115):
                     rush.update(world, player, camera, audio)
 
-        assert rush.completed, "Expected Boss Rush to mark completed after defeating all 5 bosses!"
-        assert len(rush.timer.splits) == 5, f"Expected 5 recorded boss splits, got {len(rush.timer.splits)}"
+        assert rush.completed, "Expected Boss Rush to mark completed after defeating all 6 bosses!"
+        assert len(rush.timer.splits) == 6, f"Expected 6 recorded boss splits, got {len(rush.timer.splits)}"
         assert rush.best_total_frames is not None and rush.best_total_frames > 0
         assert os.path.exists(temp_records), "Expected temporary boss rush records file to be saved"
         formatted = fe.SpeedrunTimer.format_frames(rush.timer.total_frames)
-        print(f"  + All 5 Boss Rush stages cleared! Final Split Time: {formatted} (Verified records save) PASS")
+        print(f"  + All 6 Boss Rush stages cleared! Final Split Time: {formatted} (Verified records save) PASS")
     finally:
         fe.BossRushManager.RECORDS_FILE = orig_records
         if os.path.exists(temp_records):

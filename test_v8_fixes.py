@@ -106,9 +106,16 @@ def run_all_tests():
     ctrl = fe.SNESController()
     ctrl.update()
     assert "SPACE" not in ctrl.just_pressed, "SNESController does not have 'SPACE' key (uses jump_just_pressed / A)"
+    src_chunks = []
     with open("froggy_engine.py", "r", encoding="utf-8") as f:
-        engine_src = f.read()
-    assert 'just_pressed["SPACE"]' not in engine_src, "Fatal KeyError: 'SPACE' reference still exists in froggy_engine.py!"
+        src_chunks.append(f.read())
+    if os.path.isdir("froggy"):
+        for fname in sorted(os.listdir("froggy")):
+            if fname.endswith(".py"):
+                with open(os.path.join("froggy", fname), "r", encoding="utf-8") as f:
+                    src_chunks.append(f.read())
+    engine_src = "\n".join(src_chunks)
+    assert 'just_pressed["SPACE"]' not in engine_src, "Fatal KeyError: 'SPACE' reference still exists in engine!"
 
     player.hp = 2
     player.consumables["heart_nectar"] = 1
